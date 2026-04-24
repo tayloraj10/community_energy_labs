@@ -10,13 +10,13 @@ from app.weather_client import WeatherClient
 logger = logging.getLogger(__name__)
 
 
-def poll_and_store(
-    lat: float,
-    lon: float,
-    session_factory: sessionmaker,
-    weather_client: WeatherClient,
-) -> None:
-    """Fetch current forecasts from NWS and persist them to the database."""
+def poll_and_store(session_factory: sessionmaker, weather_client: WeatherClient) -> None:
+    """Read current settings from DB, fetch forecasts from NWS, and persist them."""
+    from app.config import get_current_settings
+
+    settings = get_current_settings(session_factory)
+    lat, lon = settings.lat, settings.lon
+
     try:
         forecasts = weather_client.fetch_hourly_forecasts(lat, lon)
     except Exception:
@@ -24,14 +24,12 @@ def poll_and_store(
         return
 
     retrieved_at = datetime.now(timezone.utc).replace(tzinfo=None)
-    lat_stored = round(lat, 4)
-    lon_stored = round(lon, 4)
 
     records = [
         ForecastRecord(
             retrieved_at=retrieved_at,
-            lat=lat_stored,
-            lon=lon_stored,
+            lat=round(lat, 4),
+            lon=round(lon, 4),
             forecast_time=fc.forecast_time,
             temperature=fc.temperature,
             temperature_unit=fc.temperature_unit,
@@ -44,13 +42,15 @@ def poll_and_store(
         session.commit()
 
     logger.info(
-        "Stored %d forecast records (retrieved_at=%s)", len(records), retrieved_at.isoformat()
+        "Stored %d forecast records for (%.4f, %.4f) at %s",
+        len(records),
+        lat,
+        lon,
+        retrieved_at.isoformat(),
     )
 
 
 def create_scheduler(
-    lat: float,
-    lon: float,
     interval_minutes: int,
     session_factory: sessionmaker,
     weather_client: WeatherClient,
@@ -60,9 +60,8 @@ def create_scheduler(
         poll_and_store,
         trigger="interval",
         minutes=interval_minutes,
-        args=[lat, lon, session_factory, weather_client],
+        args=[session_factory, weather_client],
         id="nws_poll",
-        # Run immediately on startup, then on the interval
         next_run_time=datetime.now(timezone.utc),
     )
     return scheduler

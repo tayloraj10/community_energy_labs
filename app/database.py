@@ -8,6 +8,16 @@ class Base(DeclarativeBase):
     pass
 
 
+class AppSettings(Base):
+    __tablename__ = "app_settings"
+
+    id = Column(Integer, primary_key=True, default=1)
+    lat = Column(Float, nullable=False)
+    lon = Column(Float, nullable=False)
+    poll_interval_minutes = Column(Integer, nullable=False, default=60)
+    updated_at = Column(DateTime, nullable=False)
+
+
 class ForecastRecord(Base):
     __tablename__ = "forecast_records"
 

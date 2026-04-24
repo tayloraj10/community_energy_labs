@@ -1,12 +1,13 @@
 import logging
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import date, datetime, timezone
 
 from fastapi import FastAPI, HTTPException, Query
+from pydantic import BaseModel, Field
 from sqlalchemy import func
 
-from app.config import load_config
-from app.database import ForecastRecord, get_engine, get_session_factory, init_db
+from app.config import get_bootstrap_config, get_current_settings, seed_settings_if_empty
+from app.database import AppSettings, ForecastRecord, get_engine, get_session_factory, init_db
 from app.scheduler import create_scheduler, poll_and_store
 from app.weather_client import WeatherClient
 
@@ -16,16 +17,17 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-config = load_config()
-engine = get_engine(config.database_url)
+bootstrap = get_bootstrap_config()
+engine = get_engine(bootstrap.database_url)
 init_db(engine)
 
 SessionLocal = get_session_factory(engine)
+seed_settings_if_empty(SessionLocal)
+
 weather_client = WeatherClient()
+_initial_settings = get_current_settings(SessionLocal)
 scheduler = create_scheduler(
-    config.location.lat,
-    config.location.lon,
-    config.poll_interval_minutes,
+    _initial_settings.poll_interval_minutes,
     SessionLocal,
     weather_client,
 )
@@ -34,11 +36,10 @@ scheduler = create_scheduler(
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     scheduler.start()
+    s = get_current_settings(SessionLocal)
     logger.info(
         "Scheduler started — polling (%.4f, %.4f) every %d min",
-        config.location.lat,
-        config.location.lon,
-        config.poll_interval_minutes,
+        s.lat, s.lon, s.poll_interval_minutes,
     )
     yield
     scheduler.shutdown(wait=False)
@@ -48,9 +49,45 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Weather Forecast Tracker", version="1.0.0", lifespan=lifespan)
 
 
+class SettingsUpdate(BaseModel):
+    lat: float
+    lon: float
+    poll_interval_minutes: int = Field(default=60, ge=1)
+
+
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/settings")
+def read_settings():
+    s = get_current_settings(SessionLocal)
+    return {
+        "lat": s.lat,
+        "lon": s.lon,
+        "poll_interval_minutes": s.poll_interval_minutes,
+        "updated_at": s.updated_at.isoformat() + "Z",
+    }
+
+
+@app.put("/settings")
+def update_settings(body: SettingsUpdate):
+    with SessionLocal() as session:
+        s = session.query(AppSettings).one()
+        interval_changed = s.poll_interval_minutes != body.poll_interval_minutes
+        s.lat = body.lat
+        s.lon = body.lon
+        s.poll_interval_minutes = body.poll_interval_minutes
+        s.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        session.commit()
+
+    if interval_changed:
+        scheduler.reschedule_job("nws_poll", trigger="interval", minutes=body.poll_interval_minutes)
+        logger.info("Poll interval updated to %d min", body.poll_interval_minutes)
+
+    logger.info("Settings updated: lat=%.4f lon=%.4f interval=%d", body.lat, body.lon, body.poll_interval_minutes)
+    return {"status": "updated", "lat": body.lat, "lon": body.lon, "poll_interval_minutes": body.poll_interval_minutes}
 
 
 @app.get("/forecast/extremes")
@@ -60,11 +97,6 @@ def get_forecast_extremes(
     date: date = Query(..., description="Date to query (YYYY-MM-DD)"),
     hour: int = Query(..., ge=0, le=23, description="UTC hour of day (0-23)"),
 ):
-    """
-    Returns the highest and lowest temperature forecast ever recorded in the
-    database for the given location, date, and UTC hour across all retrieval
-    snapshots stored so far.
-    """
     lat_r = round(lat, 4)
     lon_r = round(lon, 4)
 
@@ -76,7 +108,6 @@ def get_forecast_extremes(
                 func.count(ForecastRecord.id).label("sample_count"),
             )
             .filter(
-                # Use a small epsilon instead of exact equality to handle float storage
                 func.abs(ForecastRecord.lat - lat_r) < 0.0001,
                 func.abs(ForecastRecord.lon - lon_r) < 0.0001,
                 func.date(ForecastRecord.forecast_time) == date.isoformat(),
