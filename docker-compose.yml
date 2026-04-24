@@ -4,7 +4,7 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      - forecast-data:/app/data
+      - ./data:/app/data
     environment:
       # Override location via env vars or edit config.json
       # LOCATION_LAT: "39.7456"
@@ -13,5 +13,3 @@ services:
       DATABASE_URL: "sqlite:////app/data/forecasts.db"
     restart: unless-stopped
 
-volumes:
-  forecast-data:
