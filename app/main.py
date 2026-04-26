@@ -90,6 +90,40 @@ def update_settings(body: SettingsUpdate):
     return {"status": "updated", "lat": body.lat, "lon": body.lon, "poll_interval_minutes": body.poll_interval_minutes}
 
 
+@app.get("/forecast/records")
+def get_all_records(
+    limit: int = Query(default=100, ge=1, le=1000, description="Max records to return"),
+    offset: int = Query(default=0, ge=0, description="Number of records to skip"),
+):
+    with SessionLocal() as session:
+        total = session.query(func.count(ForecastRecord.id)).scalar()
+        rows = (
+            session.query(ForecastRecord)
+            .order_by(ForecastRecord.retrieved_at.desc(), ForecastRecord.forecast_time)
+            .offset(offset)
+            .limit(limit)
+            .all()
+        )
+
+    return {
+        "total": total,
+        "offset": offset,
+        "limit": limit,
+        "records": [
+            {
+                "id": r.id,
+                "retrieved_at": r.retrieved_at.isoformat() + "Z",
+                "lat": r.lat,
+                "lon": r.lon,
+                "forecast_time": r.forecast_time.isoformat() + "Z",
+                "temperature": r.temperature,
+                "temperature_unit": r.temperature_unit,
+            }
+            for r in rows
+        ],
+    }
+
+
 @app.get("/forecast/extremes")
 def get_forecast_extremes(
     lat: float = Query(..., description="Latitude of the location, to 4 decimal places (e.g. 39.7456)"),
