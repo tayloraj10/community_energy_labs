@@ -92,8 +92,8 @@ def update_settings(body: SettingsUpdate):
 
 @app.get("/forecast/extremes")
 def get_forecast_extremes(
-    lat: float = Query(..., description="Latitude of the location"),
-    lon: float = Query(..., description="Longitude of the location"),
+    lat: float = Query(..., description="Latitude of the location, to 4 decimal places (e.g. 39.7456)"),
+    lon: float = Query(..., description="Longitude of the location, to 4 decimal places (e.g. -97.0892)"),
     date: date = Query(..., description="Date to query (YYYY-MM-DD)"),
     hour: int = Query(..., ge=0, le=23, description="UTC hour of day (0-23)"),
 ):
