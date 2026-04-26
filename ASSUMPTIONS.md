@@ -32,3 +32,18 @@
 8. **"Next 72 hours" is relative to retrieval time.** Any hourly period whose
    start time falls within 72 hours of when the API was called is stored.
    Periods beyond that cutoff are discarded.
+
+9. **The application must remain running for polling to occur.** The scheduler
+   runs in-process with the web server. If the container is stopped or crashes,
+   no forecasts are collected during the downtime. There is no external job
+   runner or cron trigger.
+
+10. **Downtime creates gaps — there is no backfill.** If the application is
+    offline for a period, forecasts that would have been retrieved during that
+    window are permanently missed. The historical record will have gaps
+    corresponding to any outage.
+
+11. **NWS API failures are non-fatal and not retried immediately.** If a poll
+    fails (network error, NWS outage, rate limit), the error is logged and the
+    scheduler waits until the next scheduled interval to try again. No retry
+    logic or dead-letter queue is implemented.
